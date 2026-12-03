@@ -198,3 +198,27 @@ body.dragging .sheet,body.dragging .fab,body.dragging .cpill{transition:none!imp
   const tc = document.querySelector('meta[name="theme-color"]');
   if (tc) tc.setAttribute("content", dark ? "#1f2329" : "#f8f4ec");
 })();
+
+/* ---------- Position gardée en mémoire ----------
+   Sur iPhone, une appli installée depuis Safari redemande souvent l'autorisation de position à chaque ouverture.
+   L'appli garde donc la dernière position connue : pendant 10 minutes elle la réutilise sans rien demander,
+   et à l'ouverture elle s'en sert pour trier les bornes (si elle date de moins de 12 h), sans afficher de demande. */
+(() => {
+  const KEY = "lastPos";
+  const read = () => { try { const c = JSON.parse(localStorage.getItem(KEY) || "null"); return c && Number.isFinite(c.lat) && Number.isFinite(c.lng) ? c : null; } catch(e){ return null; } };
+  const save = p => { try { localStorage.setItem(KEY, JSON.stringify({lat:p.lat, lng:p.lng, t:Date.now()})); } catch(e) {} };
+  const apply = c => {
+    me = {lat:c.lat, lng:c.lng};
+    if (meMarker) meMarker.setLatLng([me.lat, me.lng]);
+    else meMarker = L.circleMarker([me.lat, me.lng], {renderer, radius:8, color:"#fff", weight:3, fillColor:"#1a73e8", fillOpacity:1, interactive:false}).addTo(map);
+    return me;
+  };
+  const real = getPos;
+  getPos = function(){
+    const c = read();
+    if (c && Date.now() - c.t < 10 * 60e3) return Promise.resolve(apply(c));
+    return real().then(p => { save(p); return p; });
+  };
+  if (me) save(me);
+  else { const c = read(); if (c && Date.now() - c.t < 12 * 3600e3) { apply(c); try { if (mode === "map") renderList(); } catch(e) {} } }
+})();
