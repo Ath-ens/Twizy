@@ -6,7 +6,7 @@ try { const v = JSON.parse(localStorage.getItem("view") || "null"), ok = n => ty
 // Ajouts de la version 21 (extras.js) : chargés juste après app.js.
 document.addEventListener("DOMContentLoaded", () => {
   const add = (src, then) => { const x = document.createElement("script"); x.src = src; if (then) x.onload = then; document.body.appendChild(x); };
-  add("extras.js?v=22", () => add("ui.js?v=23"));   // ui.js (v23, nouvelle interface) après les ajouts
+  add("extras.js?v=22", () => add("ui.js?v=23", () => add("share.js?v=1")));   // ui.js (v23, nouvelle interface) puis partage / installation
 });
 (() => {
   if (!window.maplibregl) return;
