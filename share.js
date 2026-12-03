@@ -1,7 +1,7 @@
 /* Partager l'appli + aide à l'installation sur l'écran d'accueil (iPhone, Android).
    Chargé après ui.js. La carte d'installation ne s'affiche que dans le navigateur, jamais dans l'appli déjà installée. */
 (() => {
-const URL_APP = "https://ath-ens.github.io/Twizy/";
+const URL_APP = "https://ath-ens.github.io/Twizy/twizy-bornes.html";
 const TXT = "Bornes Twizy 45 : appli gratuite pour trouver les bornes avec prise domestique et planifier ses trajets en Twizy (sans voies rapides, recharges et météo prises en compte).";
 const css = document.createElement("style");
 css.textContent = `
@@ -39,7 +39,7 @@ const shareIco = `<span class="ico"><svg width="15" height="15" viewBox="0 0 24 
 function steps(){
   if (ios) return [`Touchez ${shareIco} <b>Partager</b> (en bas de Safari, ou à côté de l'adresse)`, `Choisissez <b>« Sur l'écran d'accueil »</b> (faites défiler si besoin)`, `Touchez <b>« Ajouter »</b> : l'icône Bornes Twizy apparaît`];
   if (android) return [`Touchez le menu <b>⋮</b> en haut à droite de Chrome`, `Choisissez <b>« Installer l'application »</b> ou <b>« Ajouter à l'écran d'accueil »</b>`, `Confirmez : l'icône Bornes Twizy apparaît`];
-  return [`Ouvrez ce lien sur votre téléphone : <b>ath-ens.github.io/Twizy</b>`, `Sur iPhone : Partager → « Sur l'écran d'accueil »`, `Sur Android : menu ⋮ → « Installer l'application »`];
+  return [`Ouvrez ce lien sur votre téléphone : <b>ath-ens.github.io/Twizy/twizy-bornes.html</b>`, `Sur iPhone : Partager → « Sur l'écran d'accueil »`, `Sur Android : menu ⋮ → « Installer l'application »`];
 }
 function showInstall(force){
   if (document.querySelector(".inst")) return;
@@ -65,4 +65,77 @@ if (dg) dg.insertBefore(help, ver || null);
 
 const hideUntil = +store.get("installHide") || 0;
 if (!standalone && Date.now() > hideUntil && !/[?&]go=/.test(location.search)) setTimeout(() => { if (!document.querySelector(".news")) showInstall(false); }, 1500);
+})();
+
+/* ---------- Panneau du bas : on peut le faire glisser de partout (comme dans Plans) ----------
+   - sur les onglets, la recherche, les filtres et le titre ;
+   - dans le contenu : vers le bas quand la liste est déjà tout en haut, vers le haut quand le panneau n'est pas en grand.
+   Un geste horizontal (filtres, curseurs) ou un défilement normal de la liste n'est pas gêné. */
+(() => {
+  const sheetEl = $("sheet"); let tg = null;
+  sheetEl.addEventListener("touchstart", e => {
+    if (e.touches.length !== 1 || document.body.classList.contains("guiding")) { tg = null; return; }
+    const t = e.touches[0], el = e.target;
+    if (el.closest(".sugg") || el.closest("input[type=range]") || el.closest("textarea")) { tg = null; return; }
+    if (el.closest("#handle") && !el.closest(".tabs, #mapBar")) { tg = null; return; }   // déjà géré par la poignée d'origine
+    tg = {x:t.clientX, y:t.clientY, py:t.clientY, pt:performance.now(), vy:0, vis:curVis, pane:el.closest(".pane"), active:false};
+  }, {passive:true, capture:true});   // capture : les onglets et la recherche arrêtent l'événement plus bas
+  sheetEl.addEventListener("touchmove", e => {
+    if (!tg) return;
+    const t = e.touches[0], dy = t.clientY - tg.y, dx = t.clientX - tg.x;
+    if (!tg.active){
+      if (Math.abs(dy) < 8) return;
+      if (Math.abs(dx) > Math.abs(dy)) { tg = null; return; }               // geste horizontal : filtres, curseurs
+      if (tg.pane){
+        if (dy > 0 && tg.pane.scrollTop > 2) { tg = null; return; }          // la liste défile vers le haut d'abord
+        if (dy < 0 && snapName === "full") { tg = null; return; }            // déjà en grand : la liste défile
+      } else if (dy < 0 && snapName === "full") { tg = null; return; }
+      tg.active = true; tg.y = t.clientY; tg.vis = curVis;
+      document.body.classList.add("dragging");
+      if (document.activeElement && document.activeElement.blur && dy > 0) document.activeElement.blur();
+    }
+    e.preventDefault();
+    const s = snaps(), d = t.clientY - tg.y;
+    setVis(Math.max(s.peek, Math.min(s.full, tg.vis - d)), false);
+    const now = performance.now(); tg.vy = (t.clientY - tg.py) / Math.max(1, now - tg.pt); tg.py = t.clientY; tg.pt = now;
+  }, {passive:false});
+  const end = () => {
+    if (!tg) return; const g = tg; tg = null;
+    if (!g.active) return;
+    document.body.classList.remove("dragging");
+    const s = snaps(), order = ["peek", "half", "full"]; let pick;
+    if (g.vy > 0.35) pick = [...order].reverse().find(n => s[n] < curVis - 10) || "peek";
+    else if (g.vy < -0.35) pick = order.find(n => s[n] > curVis + 10) || "full";
+    else pick = order.reduce((a, b) => Math.abs(s[b] - curVis) < Math.abs(s[a] - curVis) ? b : a);
+    setSnap(pick);
+  };
+  sheetEl.addEventListener("touchend", end); sheetEl.addEventListener("touchcancel", end);
+})();
+
+/* ---------- Écran entier sur iPhone (appli installée) ----------
+   Sur certains iPhone, l'appli installée laissait une bande noire en bas : la zone d'affichage s'arrêtait avant le bas
+   de l'écran et coupait le panneau. On mesure l'écart et on prolonge la carte et le panneau jusqu'en bas. */
+(() => {
+  const st = document.createElement("style");
+  st.textContent = `#map,#glmap{bottom:calc(-1 * var(--gap,0px))!important}
+.sheet,.fab,.cpill,.g-bot{bottom:calc(-1 * var(--gap,0px))!important}
+.sheet{padding-bottom:calc(env(safe-area-inset-bottom,0px) + var(--gap,0px))!important}
+.g-bot{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 14px + var(--gap,0px))!important}`;
+  document.head.appendChild(st);
+  const sa = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  function fit(){
+    let g = 0;
+    if (sa && innerHeight > innerWidth) g = Math.round(screen.height - innerHeight);
+    g = g > 0 && g < 160 ? g : 0;
+    if (getComputedStyle(document.documentElement).getPropertyValue("--gap").trim() !== g + "px"){
+      document.documentElement.style.setProperty("--gap", g + "px");
+      try { setSnap(snapName); map.invalidateSize(); } catch(e) {}
+    }
+  }
+  fit(); addEventListener("resize", fit); addEventListener("orientationchange", () => setTimeout(fit, 300));
+  if (window.visualViewport) visualViewport.addEventListener("resize", () => setTimeout(fit, 100));
+  document.addEventListener("focusout", () => setTimeout(fit, 400));
+  // Couleur de la barre du haut de Safari : celle de la carte (plus de bandeau bleu foncé).
+  const tc = document.querySelector('meta[name="theme-color"]');
+  if (tc) tc.setAttribute("content", dark ? "#1f2329" : "#f8f4ec");
 })();
