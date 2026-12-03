@@ -67,49 +67,108 @@ const hideUntil = +store.get("installHide") || 0;
 if (!standalone && Date.now() > hideUntil && !/[?&]go=/.test(location.search)) setTimeout(() => { if (!document.querySelector(".news")) showInstall(false); }, 1500);
 })();
 
-/* ---------- Panneau du bas : on peut le faire glisser de partout (comme dans Plans) ----------
-   - sur les onglets, la recherche, les filtres et le titre ;
-   - dans le contenu : vers le bas quand la liste est déjà tout en haut, vers le haut quand le panneau n'est pas en grand.
-   Un geste horizontal (filtres, curseurs) ou un défilement normal de la liste n'est pas gêné. */
+/* ---------- Panneau du bas, version 24 ----------
+   - il descend plus bas : il ne reste que les onglets (comme Plans) ;
+   - glissement plus fluide : suivi du doigt image par image, effet élastique aux bouts, élan pris en compte ;
+   - on peut l'attraper de partout : poignée, onglets, recherche, et dans la liste quand elle est tout en haut ;
+   - changer d'onglet ne le fait plus monter ou descendre tout seul. */
 (() => {
-  const sheetEl = $("sheet"); let tg = null;
+  const R = document.documentElement, sheetEl = $("sheet"), hd = $("handle");
+  const css = document.createElement("style");
+  css.textContent = `body:not(.dragging) .sheet,body:not(.dragging) .fab,body:not(.dragging) .cpill{transition:transform .5s cubic-bezier(.22,1,.36,1),opacity .2s!important}
+body.dragging .sheet,body.dragging .fab,body.dragging .cpill{transition:none!important}
+.sheet,.fab,.cpill{will-change:transform;backface-visibility:hidden}
+.pane{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}`;
+  document.head.appendChild(css);
+
+  // Positions : « peek » = juste les onglets, « half » = moitié, « full » = grand.
+  const pad = () => parseFloat(getComputedStyle(sheetEl).paddingBottom) || 0;
+  function S(){
+    const s = snaps(), tabs = hd.querySelector(".tabs");
+    if (tabs && !tabs.hidden){
+      const low = Math.round(tabs.getBoundingClientRect().bottom - hd.getBoundingClientRect().top + 10 + pad());
+      if (low > 40 && low < s.peek) s.peek = low;
+    }
+    return s;
+  }
+  window.snaps2 = S;
+  setSnap = function(name){
+    snapName = name; const s = S();
+    R.style.setProperty("--full", s.full + "px"); setVis(s[name], true);
+  };
+
+  // Changer d'onglet garde la hauteur du panneau (s'il était tout en bas, il s'ouvre à moitié pour montrer le contenu).
+  const oldMode = setMode;
+  setMode = function(m){
+    const keep = snapName; oldMode(m);
+    setSnap(keep === "peek" ? "half" : keep);
+  };
+
+  // Le glissement d'origine (souris) reste pour l'ordinateur ; au doigt, c'est ce code qui s'en occupe.
+  sheetEl.addEventListener("pointerdown", e => { if (e.pointerType === "touch" && e.target.closest("#handle")) e.stopPropagation(); }, true);
+
+  const movers = () => [sheetEl, $("fab"), $("cpill")].filter(Boolean);
+  let tg = null, raf = 0, want = 0;
+  const draw = () => { raf = 0; movers().forEach(el => el.style.setProperty("--vis", want + "px")); };
+  const put = v => { want = v; if (!raf) raf = requestAnimationFrame(draw); };
+  const clearInline = () => { if (raf) cancelAnimationFrame(raf); raf = 0; movers().forEach(el => el.style.removeProperty("--vis")); };
+
   sheetEl.addEventListener("touchstart", e => {
     if (e.touches.length !== 1 || document.body.classList.contains("guiding")) { tg = null; return; }
     const t = e.touches[0], el = e.target;
     if (el.closest(".sugg") || el.closest("input[type=range]") || el.closest("textarea")) { tg = null; return; }
-    if (el.closest("#handle") && !el.closest(".tabs, #mapBar")) { tg = null; return; }   // déjà géré par la poignée d'origine
-    tg = {x:t.clientX, y:t.clientY, py:t.clientY, pt:performance.now(), vy:0, vis:curVis, pane:el.closest(".pane"), active:false};
-  }, {passive:true, capture:true});   // capture : les onglets et la recherche arrêtent l'événement plus bas
+    const inHandle = !!el.closest("#handle");
+    tg = {x:t.clientX, y:t.clientY, py:t.clientY, pt:performance.now(), t0:performance.now(), vy:0, vis:curVis, v:curVis,
+      pane:inHandle ? null : el.closest(".pane"), active:false,
+      tap:inHandle && !el.closest("button, input, select, a, .tabs, #mapBar")};
+  }, {passive:true, capture:true});
+
   sheetEl.addEventListener("touchmove", e => {
     if (!tg) return;
     const t = e.touches[0], dy = t.clientY - tg.y, dx = t.clientX - tg.x;
     if (!tg.active){
-      if (Math.abs(dy) < 8) return;
-      if (Math.abs(dx) > Math.abs(dy)) { tg = null; return; }               // geste horizontal : filtres, curseurs
+      if (Math.abs(dy) < 6) return;
+      if (Math.abs(dx) > Math.abs(dy)) { tg = null; return; }
       if (tg.pane){
-        if (dy > 0 && tg.pane.scrollTop > 2) { tg = null; return; }          // la liste défile vers le haut d'abord
-        if (dy < 0 && snapName === "full") { tg = null; return; }            // déjà en grand : la liste défile
-      } else if (dy < 0 && snapName === "full") { tg = null; return; }
-      tg.active = true; tg.y = t.clientY; tg.vis = curVis;
+        if (dy > 0 && tg.pane.scrollTop > 2) { tg = null; return; }
+        if (dy < 0 && snapName === "full") { tg = null; return; }
+      }
+      tg.active = true; tg.y = t.clientY; tg.vis = curVis; tg.s = S();
       document.body.classList.add("dragging");
-      if (document.activeElement && document.activeElement.blur && dy > 0) document.activeElement.blur();
+      if (dy > 0 && document.activeElement && document.activeElement.blur) document.activeElement.blur();
     }
     e.preventDefault();
-    const s = snaps(), d = t.clientY - tg.y;
-    setVis(Math.max(s.peek, Math.min(s.full, tg.vis - d)), false);
-    const now = performance.now(); tg.vy = (t.clientY - tg.py) / Math.max(1, now - tg.pt); tg.py = t.clientY; tg.pt = now;
+    const s = tg.s; let v = tg.vis - (t.clientY - tg.y);
+    if (v > s.full) v = s.full + (v - s.full) * 0.25;           // élastique en haut
+    if (v < s.peek) v = s.peek - (s.peek - v) * 0.25;           // élastique en bas
+    tg.v = v; put(v);
+    const now = performance.now(), dt = Math.max(1, now - tg.pt);
+    tg.vy = 0.7 * ((t.clientY - tg.py) / dt) + 0.3 * tg.vy; tg.py = t.clientY; tg.pt = now;
   }, {passive:false});
+
   const end = () => {
     if (!tg) return; const g = tg; tg = null;
-    if (!g.active) return;
+    if (!g.active){
+      if (g.tap && performance.now() - g.t0 < 350) setSnap(snapName === "peek" ? "half" : snapName === "half" ? "full" : "half");
+      return;
+    }
+    const s = g.s, order = ["peek", "half", "full"];
+    if (performance.now() - g.pt > 80) g.vy = 0;               // doigt arrêté avant de lâcher : pas d'élan
+    const proj = g.v - g.vy * 200;                              // où le panneau irait avec son élan
+    let pick = order.reduce((a, b) => Math.abs(s[b] - proj) < Math.abs(s[a] - proj) ? b : a);
+    const startIdx = order.indexOf(snapName);
+    if (pick === snapName && Math.abs(g.vy) > 0.35){
+      const i = Math.max(0, Math.min(2, startIdx + (g.vy < 0 ? 1 : -1))); pick = order[i];
+    }
+    curVis = g.v; R.style.setProperty("--vis", g.v + "px");     // repart d'où est le doigt
+    clearInline();
+    void sheetEl.offsetHeight;                                  // applique cette position avant l'animation
     document.body.classList.remove("dragging");
-    const s = snaps(), order = ["peek", "half", "full"]; let pick;
-    if (g.vy > 0.35) pick = [...order].reverse().find(n => s[n] < curVis - 10) || "peek";
-    else if (g.vy < -0.35) pick = order.find(n => s[n] > curVis + 10) || "full";
-    else pick = order.reduce((a, b) => Math.abs(s[b] - curVis) < Math.abs(s[a] - curVis) ? b : a);
     setSnap(pick);
   };
   sheetEl.addEventListener("touchend", end); sheetEl.addEventListener("touchcancel", end);
+
+  setSnap(snapName);
 })();
 
 /* ---------- Écran entier sur iPhone (appli installée) ----------
